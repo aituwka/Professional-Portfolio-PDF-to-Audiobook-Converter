@@ -6,17 +6,29 @@ import shutil
 from api_handler import ElevenlabsAPI
 from pypdf import PdfReader
 import os
+import pygame
 
 PLACEHOLDER_TEXT = "Start typing..."
 BG_COLOR = '#FF88BA'
+BG_DISABLED = '#66D0BC'
+BG_NORMAL = '#3A8B95'
 
 class TTSApp:
     def __init__(self):
+        pygame.mixer.init()
         self.text = None
         self.api = ElevenlabsAPI()
+
+        self.voice = None
+        self.gender = None
+        self.lang = None
+        self.accent = None
+        self.description = None
+        self.path = None
+
         self.window = Tk()
         self.window.title('TTS App')
-        self.window.geometry('600x500')
+        self.window.geometry('600x550')
         self.window.config(padx=50, pady=20, bg=BG_COLOR)
 
         self.title_label = Label(self.window,
@@ -25,74 +37,115 @@ class TTSApp:
                                  bg=BG_COLOR)
         self.title_label.grid(row=0, columnspan=5, pady=20)
 
+        self.selection_frame = Frame(self.window, bg=BG_COLOR)
+        self.selection_frame.grid(row=1, column=1, columnspan=3, pady=5)
+
+        self.input_label = Label(self.selection_frame, text='Choose an input option:', justify='left', font=('Ariel', 13), bg=BG_COLOR)
+        self.input_label.grid(row=0, columnspan=2, pady=5)
+
+        self.source = StringVar(value='text')
+        self.text_radio = Radiobutton(self.selection_frame, text='Write text', variable=self.source, value='text', bg=BG_COLOR, command=self.source_changed)
+        self.pdf_radio = Radiobutton(self.selection_frame, text='Upload PDF', variable=self.source, value='pdf', bg=BG_COLOR, command=self.source_changed)
+        self.text_radio.grid(row=1, column=0, pady=5)
+        self.pdf_radio.grid(row=1, column=1, pady=5)
+
         self.text_entry = Text(self.window, width=40, height=5, fg='grey', bg='#ffb5d4', font=('Ariel', 14))
         self.text_entry.insert('1.0', PLACEHOLDER_TEXT, 'center')
         self.text_entry.tag_configure("center", justify='center')
         self.text_entry.bind('<FocusIn>', self.on_entry_click)
         self.text_entry.bind('<FocusOut>', self.on_focusout)
         self.text_entry.bind('<KeyRelease>', self.on_typing)
-        self.text_entry.grid(row=1, columnspan=5, pady=5)
-
-        self.submit_button = Button(self.window, text="Submit".title(), state='disabled',
-                                    command=self.submit, bg='#66D0BC')
-        self.submit_button.grid(row=2, column=4, pady=10)
-
-        self.or_label = Label(self.window, text="OR", font=('Ariel', 13), bg=BG_COLOR)
-        self.or_label.grid(row=3, column=2)
 
         self.select_file_button = Button(self.window, text='Select File', bg='#3A8B95',
                                          command=self.select_file)
-        self.select_file_button.grid(row=4, column=2, pady=15)
 
-        self.gender_label = Label(self.window, text="Voice gender", font=('Ariel', 11), bg=BG_COLOR)
-        self.gender_label.grid(row=5, column=1, sticky='w')
+        self.voice_option_frame = Frame(self.window, bg=BG_COLOR)
+        self.voice_option_frame.grid(row=3, column=1, columnspan=2, pady=10)
 
-        self.gender_choice = Combobox(self.window, values=self.api.get_genders())
+        self.gender_label = Label(self.voice_option_frame, text="Voice gender", font=('Ariel', 11), bg=BG_COLOR)
+        self.gender_label.grid(row=0, column=1, sticky='w')
+
+        self.gender_choice = Combobox(self.voice_option_frame, values=self.api.get_genders())
         self.gender_choice.current(0)
         self.gender_choice.bind('<<ComboboxSelected>>', self.on_gender_change)
-        self.gender_choice.grid(row=5, column=2)
+        self.gender_choice.grid(row=0, column=2)
+        self.gender=self.gender_choice.get()
 
-        self.lang_label = Label(self.window, text="Language", font=('Ariel', 11), bg=BG_COLOR)
-        self.lang_label.grid(row=6, column=1, sticky='w')
-        self.lang_choice = Combobox(self.window,
+        self.lang_label = Label(self.voice_option_frame, text="Language", font=('Ariel', 11), bg=BG_COLOR)
+        self.lang_label.grid(row=1, column=1, sticky='w')
+        self.lang_choice = Combobox(self.voice_option_frame,
                                     values=self.api.get_languages(self.gender_choice.get()))
         self.lang_choice.current(0)
         self.lang_choice.bind('<<ComboboxSelected>>', self.on_lang_change)
-        self.lang_choice.grid(row=6, column=2)
+        self.lang_choice.grid(row=1, column=2)
+        self.lang = self.lang_choice.get()
 
-        self.voice_label = Label(self.window, text='Voice', font=('Ariel', 11), bg=BG_COLOR)
-        self.voice_label.grid(row=7, column=1, sticky='w')
-        self.voice_choice = Combobox(self.window,
+        self.voice_label = Label(self.voice_option_frame, text='Voice', font=('Ariel', 11), bg=BG_COLOR)
+        self.voice_label.grid(row=2, column=1, sticky='w')
+        self.voice_choice = Combobox(self.voice_option_frame,
                                      values=self.api.get_voices(self.gender_choice.get(), self.lang_choice.get()))
         self.voice_choice.current(0)
-        self.voice_choice.grid(row=7, column=2)
+        self.voice_choice.bind('<<ComboboxSelected>>', self.on_voice_change)
+        self.voice_choice.grid(row=2, column=2)
+        self.voice = self.voice_choice.get()
 
-        self.voice_info_label = Label(self.window, text='hey\nhow are you', bg=BG_COLOR, font=('Ariel', 9, 'italic'))
-        self.voice_info_label.grid(row=7, column=3, sticky='w')
+        self.info_frame = Frame(self.window, bg=BG_COLOR)
+        self.info_frame.grid(row=3, column=3, columnspan=2, pady=5)
 
-        self.status_label = Label(self.window, text="Waiting...", font=('Ariel', 13), bg=BG_COLOR)
-        self.progress_bar = Progressbar(self.window, orient='horizontal', length=250, mode='determinate')
-        self.download_button = Button(self.window, text='Download Audio', bg='#66D0BC', command=self.download_audio)
+        self.voice_info_label = Label(self.info_frame, bg=BG_COLOR, font=('Ariel', 9, 'italic'), justify='left')
+        self.voice_info_label.grid(row=0, columnspan=2, sticky='w')
 
+        self.preview_button = Button(self.info_frame, text="Preview", state='disabled', command=self.play_preview)
+
+        self.convert_button = Button(self.window, text='Convert', state='disabled', command=self.convert, font=('Ariel', 13), bg=BG_DISABLED)
+        self.convert_button.grid(row=5, column=2, pady=10)
+
+        self.status_label = Label(self.window, text="Converting...", font=('Ariel', 13), bg=BG_COLOR)
+        self.download_button = Button(self.window, text='Download Audio', width=15, bg=BG_NORMAL, command=self.download_audio)
+        self.play_button = Button(self.window, text='Play Audio', width=15, command=self.play_audio)
+
+        self.source_changed()
         self.window.mainloop()
 
+    def source_changed(self):
+        if self.source.get() == 'text':
+            self.text_entry.grid(row=2, columnspan=5, pady=5)
+            self.select_file_button.grid_forget()
+        else:
+            self.select_file_button.grid(row=2, column=2, pady=15, sticky='w')
+            self.text_entry.grid_forget()
+
     def on_gender_change(self, event):
+        self.gender = self.gender_choice.get()
         filtered_languages = self.api.get_languages(gender=self.gender_choice.get())
         self.lang_choice.config(values=filtered_languages)
+        self.lang_choice.current(0)
 
         filtered_voices = self.api.get_voices(gender=self.gender_choice.get(), language=self.lang_choice.get())
         self.voice_choice.config(values=filtered_voices)
+        self.voice_choice.current(0)
 
     def on_lang_change(self, event):
+        self.lang = self.lang_choice.get()
         filtered_voices = self.api.get_voices(gender=self.gender_choice.get(), language=self.lang_choice.get())
         self.voice_choice.config(values=filtered_voices)
+        self.voice_choice.current(0)
 
     def on_voice_change(self, event):
-        selected_voice = self.voice_choice.get()
-        info = self.api.get_details(selected_voice)
-        text = (f'description: {info.description}\n'
-                f'')
-        self.voice_info_label.config(text='')
+        self.voice = self.voice_choice.get()
+        info = self.api.get_details(self.voice)
+        accent = ''.join([l.accent for l in info.languages if l.locale==self.lang])
+        if accent=='':
+            accent = 'None'
+
+        self.path = self.api.get_preview_voice(self.voice, self.lang)
+
+        text = (f'Accent: {accent}\n'
+                f'{info.description}'
+            )
+        self.voice_info_label.config(text=text)
+        self.preview_button.config(state='normal')
+        self.preview_button.grid(row=1, column=0, sticky='w')
 
     def on_entry_click(self, event):
         """Function to be called when the entry is clicked."""
@@ -108,38 +161,29 @@ class TTSApp:
 
     def on_typing(self, event):
         """Function to be called when the user starts typing."""
-        if self.text_entry.get('1.0', 'end-1c') == '' or self.text_entry.get('1.0', 'end-1c') == PLACEHOLDER_TEXT:
-            self.submit_button.config(state='disabled', bg='#66D0BC')
-        else:
-            self.submit_button.config(state='normal', bg='#3A8B95')
-
-    def submit(self):
         self.text = self.text_entry.get('1.0', 'end-1c')
-        self.convert()
+        if self.text_entry.get('1.0', 'end-1c') == '' or self.text_entry.get('1.0', 'end-1c') == PLACEHOLDER_TEXT:
+            self.convert_button.config(state='disabled', bg=BG_DISABLED)
+        else:
+            self.convert_button.config(state='normal', bg=BG_NORMAL)
+
+    def play_preview(self):
+        pygame.mixer.music.load(self.path)
+        pygame.mixer.music.play()
+
+    def play_audio(self):
+        pygame.mixer.music.load('output.mp3')
+        pygame.mixer.music.play()
 
     def convert(self):
-        self.progress_bar.grid(row=6, columnspan=3, pady=10)
-        self.status_label.grid(row=5, columnspan=2)
-        self.progress_bar['value'] = 10
+        self.convert_button.config(state='disabled', bg=BG_DISABLED)
+        self.text_entry.config(state='disabled')
+        self.text_radio.config(state='disabled')
+        self.pdf_radio.config(state='disabled')
+        self.status_label.grid(row=6, column=1, columnspan=3)
         print(f'The input text: {self.text}')
-        self.api.convert(self.text, self.voice_choice.get())
-        # try:
-        #     audio = self.elevenlabs.text_to_speech.convert(
-        #         text=self.text,
-        #         voice_id="JBFqnCBsd6RMkjVDRZzb",
-        #         model_id="eleven_multilingual_v2",
-        #         output_format="mp3_44100_128"
-        #     )
-        #     self.progress_bar['value'] = 70
-        # except errors as e:
-        #     print(f"Status code: {e.status_code}")
-        #     self.status_label.config(text='Error', fg='red')
-        # else:
-        #     save(audio, 'output.mp3')
-        #     self.progress_bar['value'] = 100
-        # if os.path.exists('output.mp3'):
-        #     self.finish_processing()
-        #     print('Audio saved successfully')
+        self.api.convert(self.text, self.voice)
+        self.finish_processing()
 
     def select_file(self):
         filetypes = [("PDF files", "*.pdf")]
@@ -148,7 +192,7 @@ class TTSApp:
         if filename:
             self.select_file_button.config(state='disabled')
             self.text = self.extract_text_from_pdf(filename)
-            self.convert()
+            self.convert_button.config(state='normal', bg=BG_NORMAL)
 
     def extract_text_from_pdf(self, filename):
         reader = PdfReader(filename)
@@ -161,11 +205,16 @@ class TTSApp:
         return text
 
     def finish_processing(self):
-        self.status_label.config(text='Audio is ready, you can save it', fg='green')
-        self.progress_bar.stop()
-        self.select_file_button.config(state='normal')
-        self.download_button.grid(row=6, columnspan=3, pady=10)
-        self.download_button.config(state='normal')
+        if os.path.exists('output.mp3'):
+            self.status_label.config(text='Audio is ready, you can save it', fg='green')
+            self.select_file_button.config(state='normal')
+            self.play_button.config(state='normal')
+            self.play_button.grid(row=8, column=2)
+            self.download_button.grid(row=9, column=2, pady=10)
+            self.download_button.config(state='normal')
+        else:
+            self.status_label.config(text='Error occurred while converting. Please try again', fg='green')
+            self.convert_button.config(state='normal', bg=BG_NORMAL)
 
     def download_audio(self):
         file_path = filedialog.asksaveasfilename(defaultextension='.mp3',
@@ -180,6 +229,6 @@ class TTSApp:
                 os.remove(source_path)
             except Exception as e:
                 print(f"Error copying file: {e}")
-                self.window.after(0, lambda: messagebox.showerror('Error', 'Image could not be saved\n'.format(e)))
+                self.window.after(0, lambda: messagebox.showerror('Error', 'Ausio could not be saved\n'.format(e)))
             finally:
                 self.status_label.grid_forget()

@@ -2,6 +2,8 @@ import requests
 from elevenlabs.client import ElevenLabs
 from dotenv import load_dotenv
 import os
+import tempfile
+import pygame
 
 NEEDED_MODEL_ID = 'eleven_multilingual_v2'
 
@@ -30,10 +32,19 @@ class ElevenlabsAPI:
             'text': text,
             'model_id': NEEDED_MODEL_ID
         }
-        response = requests.post(f'{self.endpoint}text-to-speech/{voice_data.voice_id}', headers=headers, json=data)
-        response.raise_for_status()
+        try:
+            response = requests.post(f'{self.endpoint}text-to-speech/{voice_data.voice_id}', headers=headers, json=data)
+        except requests.exceptions.RequestException as e:
+            print(e)
+            save_path = 'error'
 
+        else:
+            save_path = 'output.mp3'
 
+            with open(save_path, 'wb') as file:
+                file.write(response.content)
+
+        return save_path
 
 
     def get_all_voices(self):
@@ -83,6 +94,19 @@ class ElevenlabsAPI:
             if voice_data.name == voice:
                 return voice_data
 
+    def get_preview_voice(self, voice, language):
+        for voice_data in self.available_voices:
+            if voice_data.name == voice:
+                for l in voice_data.languages:
+                    if l.locale == language:
+                        response = requests.get(l.preview_url)
+
+                        with tempfile.NamedTemporaryFile(suffix='.mp3', delete=False) as file:
+                            file.write(response.content)
+                            path = file.name
+                            return path
+
+
 class Voice:
     def __init__(self, voice_data):
         self.name = voice_data['name']
@@ -102,3 +126,5 @@ class Language:
         self.model_id = language_data['model_id']
         self.locale = language_data['locale']
         self.preview_url = language_data['preview_url']
+        self.accent = language_data['accent']
+
