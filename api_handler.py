@@ -3,7 +3,6 @@ from elevenlabs.client import ElevenLabs
 from dotenv import load_dotenv
 import os
 import tempfile
-import pygame
 
 NEEDED_MODEL_ID = 'eleven_multilingual_v2'
 

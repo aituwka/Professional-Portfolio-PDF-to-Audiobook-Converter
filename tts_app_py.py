@@ -1,12 +1,15 @@
 from tkinter import *
 from tkinter import filedialog
-from tkinter.ttk import Progressbar, Combobox
+from tkinter.ttk import Combobox
 from tkinter import messagebox
 import shutil
 from api_handler import ElevenlabsAPI
 from pypdf import PdfReader
 import os
 import pygame
+from PIL import ImageTk
+
+pygame.mixer.init()
 
 PLACEHOLDER_TEXT = "Start typing..."
 BG_COLOR = '#FF88BA'
@@ -15,9 +18,9 @@ BG_NORMAL = '#3A8B95'
 
 class TTSApp:
     def __init__(self):
-        pygame.mixer.init()
         self.text = None
         self.api = ElevenlabsAPI()
+        self.player = AudioPlayer()
 
         self.voice = None
         self.gender = None
@@ -26,9 +29,10 @@ class TTSApp:
         self.description = None
         self.path = None
 
+
         self.window = Tk()
         self.window.title('TTS App')
-        self.window.geometry('600x550')
+        self.window.geometry('600x600')
         self.window.config(padx=50, pady=20, bg=BG_COLOR)
 
         self.title_label = Label(self.window,
@@ -44,8 +48,8 @@ class TTSApp:
         self.input_label.grid(row=0, columnspan=2, pady=5)
 
         self.source = StringVar(value='text')
-        self.text_radio = Radiobutton(self.selection_frame, text='Write text', variable=self.source, value='text', bg=BG_COLOR, command=self.source_changed)
-        self.pdf_radio = Radiobutton(self.selection_frame, text='Upload PDF', variable=self.source, value='pdf', bg=BG_COLOR, command=self.source_changed)
+        self.text_radio = Radiobutton(self.selection_frame, text='Write text', font=('Ariel', 12), variable=self.source, value='text', bg=BG_COLOR, command=self.source_changed)
+        self.pdf_radio = Radiobutton(self.selection_frame, text='Upload PDF', font=('Ariel', 12), variable=self.source, value='pdf', bg=BG_COLOR, command=self.source_changed)
         self.text_radio.grid(row=1, column=0, pady=5)
         self.pdf_radio.grid(row=1, column=1, pady=5)
 
@@ -102,7 +106,13 @@ class TTSApp:
 
         self.status_label = Label(self.window, text="Converting...", font=('Ariel', 13), bg=BG_COLOR)
         self.download_button = Button(self.window, text='Download Audio', width=15, bg=BG_NORMAL, command=self.download_audio)
-        self.play_button = Button(self.window, text='Play Audio', width=15, command=self.play_audio)
+
+        self.pause_img = ImageTk.PhotoImage(file='assets/a-pause-button.png')
+        self.play_img = ImageTk.PhotoImage(file='assets/a-play-button.png')
+        self.replay_img = ImageTk.PhotoImage(file='assets/a-replay-button.png')
+
+        self.play_button = Button(self.window, image=self.play_img, command=self.toggle_audio, bg=BG_COLOR, relief='flat', state='normal', highlightthickness=0)
+        self.play_button.image = self.play_img
 
         self.source_changed()
         self.window.mainloop()
@@ -171,9 +181,19 @@ class TTSApp:
         pygame.mixer.music.load(self.path)
         pygame.mixer.music.play()
 
-    def play_audio(self):
-        pygame.mixer.music.load('output.mp3')
-        pygame.mixer.music.play()
+    def toggle_audio(self):
+        self.check_audio()
+        self.player.toggle()
+        if self.player.paused:
+            self.play_button.config(image=self.play_img)
+        elif pygame.mixer.music.get_busy():
+            self.play_button.config(image=self.pause_img)
+
+    def check_audio(self):
+        if not pygame.mixer.music.get_busy() and not self.player.paused:
+            self.play_button.config(image=self.replay_img)
+
+        self.window.after(1000, self.check_audio)
 
     def convert(self):
         self.convert_button.config(state='disabled', bg=BG_DISABLED)
@@ -206,6 +226,7 @@ class TTSApp:
 
     def finish_processing(self):
         if os.path.exists('output.mp3'):
+            self.player.load('output.mp3')
             self.status_label.config(text='Audio is ready, you can save it', fg='green')
             self.select_file_button.config(state='normal')
             self.play_button.config(state='normal')
@@ -232,3 +253,21 @@ class TTSApp:
                 self.window.after(0, lambda: messagebox.showerror('Error', 'Ausio could not be saved\n'.format(e)))
             finally:
                 self.status_label.grid_forget()
+
+class AudioPlayer:
+    def __init__(self):
+        self.paused = False
+
+    def load(self, file):
+        pygame.mixer.music.load(file)
+        self.paused = False
+
+    def toggle(self):
+        if pygame.mixer.music.get_busy() and not self.paused:
+            pygame.mixer.music.pause()
+            self.paused = True
+        elif self.paused:
+            pygame.mixer.music.unpause()
+            self.paused = False
+        else:
+            pygame.mixer.music.play()
