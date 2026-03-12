@@ -1,6 +1,6 @@
 from tkinter import *
 from tkinter import filedialog
-from tkinter.ttk import Combobox
+from tkinter.ttk import Combobox, Scale, Style
 from tkinter import messagebox
 import shutil
 from api_handler import ElevenlabsAPI
@@ -8,6 +8,9 @@ from pypdf import PdfReader
 import os
 import pygame
 from PIL import ImageTk
+import threading
+from mutagen.mp3 import MP3
+import time
 
 pygame.mixer.init()
 
@@ -20,7 +23,7 @@ class TTSApp:
     def __init__(self):
         self.text = None
         self.api = ElevenlabsAPI()
-        self.player = AudioPlayer()
+        self.player = None
 
         self.voice = None
         self.gender = None
@@ -96,7 +99,7 @@ class TTSApp:
         self.info_frame = Frame(self.window, bg=BG_COLOR)
         self.info_frame.grid(row=3, column=3, columnspan=2, pady=5)
 
-        self.voice_info_label = Label(self.info_frame, bg=BG_COLOR, font=('Ariel', 9, 'italic'), justify='left')
+        self.voice_info_label = Label(self.info_frame, bg=BG_COLOR, font=('Arial', 9, 'italic'), justify='left')
         self.voice_info_label.grid(row=0, columnspan=2, sticky='w')
 
         self.preview_button = Button(self.info_frame, text="Preview", state='disabled', command=self.play_preview)
@@ -106,13 +109,6 @@ class TTSApp:
 
         self.status_label = Label(self.window, text="Converting...", font=('Ariel', 13), bg=BG_COLOR)
         self.download_button = Button(self.window, text='Download Audio', width=15, bg=BG_NORMAL, command=self.download_audio)
-
-        self.pause_img = ImageTk.PhotoImage(file='assets/a-pause-button.png')
-        self.play_img = ImageTk.PhotoImage(file='assets/a-play-button.png')
-        self.replay_img = ImageTk.PhotoImage(file='assets/a-replay-button.png')
-
-        self.play_button = Button(self.window, image=self.play_img, command=self.toggle_audio, bg=BG_COLOR, relief='flat', state='normal', highlightthickness=0)
-        self.play_button.image = self.play_img
 
         self.source_changed()
         self.window.mainloop()
@@ -181,29 +177,17 @@ class TTSApp:
         pygame.mixer.music.load(self.path)
         pygame.mixer.music.play()
 
-    def toggle_audio(self):
-        self.check_audio()
-        self.player.toggle()
-        if self.player.paused:
-            self.play_button.config(image=self.play_img)
-        elif pygame.mixer.music.get_busy():
-            self.play_button.config(image=self.pause_img)
-
-    def check_audio(self):
-        if not pygame.mixer.music.get_busy() and not self.player.paused:
-            self.play_button.config(image=self.replay_img)
-
-        self.window.after(1000, self.check_audio)
-
     def convert(self):
         self.convert_button.config(state='disabled', bg=BG_DISABLED)
         self.text_entry.config(state='disabled')
         self.text_radio.config(state='disabled')
         self.pdf_radio.config(state='disabled')
         self.status_label.grid(row=6, column=1, columnspan=3)
-        print(f'The input text: {self.text}')
+        threading.Thread(target=self.run_conversion, daemon=True).start()
+
+    def run_conversion(self):
         self.api.convert(self.text, self.voice)
-        self.finish_processing()
+        self.window.after(0, self.finish_processing)
 
     def select_file(self):
         filetypes = [("PDF files", "*.pdf")]
@@ -225,12 +209,11 @@ class TTSApp:
         return text
 
     def finish_processing(self):
-        if os.path.exists('output.mp3'):
-            self.player.load('output.mp3')
+        if os.path.exists(self.api.OUTPUT_FILE):
+            self.player = AudioPlayer(self.window, self.api.OUTPUT_FILE)
+            self.player.create_widgets(row=8, column=1)
             self.status_label.config(text='Audio is ready, you can save it', fg='green')
             self.select_file_button.config(state='normal')
-            self.play_button.config(state='normal')
-            self.play_button.grid(row=8, column=2)
             self.download_button.grid(row=9, column=2, pady=10)
             self.download_button.config(state='normal')
         else:
@@ -244,30 +227,160 @@ class TTSApp:
                                                  initialfile='tts.mp3')
         if file_path:
             try:
-                source_path = 'output.mp3'
+                source_path = self.api.OUTPUT_FILE
                 shutil.copy2(source_path, file_path)
                 messagebox.showinfo('Success', 'Audio saved successfully')
                 os.remove(source_path)
             except Exception as e:
                 print(f"Error copying file: {e}")
-                self.window.after(0, lambda: messagebox.showerror('Error', 'Ausio could not be saved\n'.format(e)))
+                self.window.after(0, lambda: messagebox.showerror('Error', f'Audio could not be saved\n{e}'))
             finally:
                 self.status_label.grid_forget()
 
-class AudioPlayer:
-    def __init__(self):
-        self.paused = False
+class AudioPlayer(Frame):
+    def __init__(self, root, audio_file_path):
+        super().__init__(root)
 
-    def load(self, file):
-        pygame.mixer.music.load(file)
-        self.paused = False
+        self.slider_width = 150
+        self.knob_radius = 5
 
-    def toggle(self):
-        if pygame.mixer.music.get_busy() and not self.paused:
+        self.window = root
+        self.audio_file = audio_file_path
+
+        pygame.mixer.music.load(self.audio_file)
+        self.track_length = MP3(self.audio_file).info.length
+
+        self.move_interval = self.slider_width / self.track_length
+
+        self.is_paused = False
+        self.is_playing = False
+        self.is_slider_dragging = False
+
+        self.start_pos = 0
+        self.start_time = 0
+
+        self.pause_img = ImageTk.PhotoImage(file='assets/a-pause-button.png')
+        self.play_img = ImageTk.PhotoImage(file='assets/a-play-button.png')
+        self.replay_img = ImageTk.PhotoImage(file='assets/a-replay-button.png')
+
+
+    def create_widgets(self, row, column):
+        self.config(bg=BG_COLOR)
+        self.grid(row=row, column=column, columnspan=3)
+
+        self.play_button = Button(self, image=self.play_img, command=self.toggle_audio, bg=BG_COLOR,
+                                  relief='flat', state='normal', highlightthickness=0)
+        self.play_button.image = self.play_img
+        self.play_button.pack(side='left', padx=5)
+
+        self.current_time = Label(self, text='0:00', bg=BG_COLOR)
+        self.current_time.pack(side='left', padx=2)
+
+        self.canvas = Canvas(self, bg=BG_COLOR, highlightthickness=0, height=20, width=self.slider_width+5, bd=0, relief='flat')
+        self.canvas.pack(side='left', padx=5)
+
+        self.line = self.canvas.create_line(10, 10, self.slider_width, 10, width=2, fill='#444')
+        self.progress = self.canvas.create_line(10, 10, 10, 10, width=2, fill='#4fd1c5')
+        self.knob = self.canvas.create_oval(10-self.knob_radius, 10-self.knob_radius,
+                                10+self.knob_radius, 10+self.knob_radius, fill='white', outline='')
+        self.canvas.bind('<Button-1>', self.start_drag)
+        self.canvas.bind('<B1-Motion>', self.move_knob)
+        self.canvas.bind('<ButtonRelease-1>', self.stop_drag)
+
+        self.total_time = Label(self, text=self.format_time(self.track_length), bg=BG_COLOR)
+        self.total_time.pack(side='left', padx=5)
+
+        self.update_slider()
+
+    def move_knob(self, event):
+        x = event.x
+        x = max(10, min(self.slider_width, x))
+
+        r = self.knob_radius
+        self.canvas.coords(self.knob, x-r, 10-r, x+r, 10+r)
+        self.canvas.coords(self.progress, 10, 10, x, 10)
+
+        progress = (x - 10) / (self.slider_width - 10)
+        self.start_pos = progress * self.track_length
+
+    def toggle_audio(self):
+        if self.is_playing:
             pygame.mixer.music.pause()
-            self.paused = True
-        elif self.paused:
+
+            elapsed = time.time() - self.start_time
+            self.start_pos += elapsed
+
+            self.is_playing = False
+            self.is_paused = True
+
+            self.play_button.config(image=self.play_img)
+
+        elif self.is_paused:
             pygame.mixer.music.unpause()
-            self.paused = False
+
+            self.start_time = time.time()
+
+            self.is_playing = True
+            self.is_paused = False
+
+            self.play_button.config(image=self.pause_img)
         else:
-            pygame.mixer.music.play()
+            self.canvas.coords(self.knob, 10-self.knob_radius, 10-self.knob_radius,
+                                10+self.knob_radius, 10+self.knob_radius)
+            self.start_pos = 0
+
+            pygame.mixer.music.play(start=self.start_pos)
+            self.play_button.config(image=self.pause_img)
+
+            self.start_time = time.time()
+
+            self.is_playing = True
+            self.is_paused = False
+
+    def start_drag(self, event):
+        self.is_slider_dragging = True
+        pygame.mixer.music.pause()
+        self.move_knob(event)
+
+    def stop_drag(self, event):
+        self.is_slider_dragging = False
+
+        pygame.mixer.music.play(start=self.start_pos)
+        self.play_button.config(image=self.pause_img)
+
+        self.start_time = time.time()
+
+        self.is_playing = True
+        self.is_paused = False
+
+    def update_slider(self):
+        if self.is_playing and not self.is_slider_dragging:
+            elapsed = time.time() - self.start_time
+            position = self.start_pos + elapsed
+            knob_current_pos = 10 + (position / self.track_length) * self.slider_width
+            knob_current_pos = max(10, min(self.slider_width, knob_current_pos))
+
+            self.canvas.coords(self.progress, 10, 10, knob_current_pos, 10)
+
+            self.canvas.coords(self.knob, knob_current_pos - self.knob_radius, 10 - self.knob_radius,
+                               knob_current_pos + self.knob_radius, 10 + self.knob_radius)
+
+            self.current_time.config(text=self.format_time(position))
+
+            if position >= self.track_length:
+                self.canvas.coords(self.knob, self.slider_width - self.knob_radius, 10 - self.knob_radius,
+                               self.slider_width + self.knob_radius, 10 + self.knob_radius)
+
+                self.canvas.coords(10, 10, 10, 10)
+
+                self.is_playing = False
+                self.is_paused = False
+                self.start_pos = 0
+
+                self.play_button.config(image=self.replay_img)
+        self.window.after(50, self.update_slider)
+
+    def format_time(self, seconds):
+        minutes = int(seconds // 60)
+        seconds = int(seconds % 60)
+        return f'{minutes}:{seconds:02d}'

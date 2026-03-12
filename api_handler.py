@@ -9,20 +9,19 @@ NEEDED_MODEL_ID = 'eleven_multilingual_v2'
 class ElevenlabsAPI:
     def __init__(self):
         load_dotenv()
-        self.elevenlabs = ElevenLabs(api_key = os.getenv("API_KEY"))
+        self.OUTPUT_FILE = 'output.mp3'
+        self.api_key = os.getenv("API_KEY")
+        self.elevenlabs = ElevenLabs(api_key = self.api_key)
         self.endpoint = os.getenv("ENDPOINT")
 
-
         self.available_voices = []
-
-        self.header = {'xi-api-key': os.getenv("API_KEY")}
 
         self.get_all_voices()
 
     def convert(self, text, selected_voice):
         voice_data = self.get_details(selected_voice)
         headers = {
-            'xi-api-key': os.getenv("API_KEY"),
+            'xi-api-key': self.api_key,
             'Content-Type': 'application/json',
             'Accept': 'audio/mpeg'
         }
@@ -35,19 +34,16 @@ class ElevenlabsAPI:
             response = requests.post(f'{self.endpoint}text-to-speech/{voice_data.voice_id}', headers=headers, json=data)
         except requests.exceptions.RequestException as e:
             print(e)
-            save_path = 'error'
 
         else:
-            save_path = 'output.mp3'
-
-            with open(save_path, 'wb') as file:
+            with open(self.OUTPUT_FILE, 'wb') as file:
                 file.write(response.content)
 
-        return save_path
 
 
     def get_all_voices(self):
-        response = requests.get(f'{self.endpoint}voices', headers=self.header, params={'page_size': 30})
+        header = {'xi-api-key': self.api_key}
+        response = requests.get(f'{self.endpoint}voices', headers=header, params={'page_size': 30})
         response.raise_for_status()
         voices = response.json()['voices']
 
